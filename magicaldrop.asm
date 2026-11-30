@@ -1,53 +1,83 @@
-# CSC258 Magical Drop - core game (Milestones 1-3)
-# Student: Norah Liu (1012004545) & Tony Lin 
+################# CSC258 Assembly Final Project ###################
+# This file contains our implementation of Magical Drop.
+#
+# Student 1: Norah Liu, 1012004545
+# Student 2: Tony Lin, 1011896496
+#
 # Attribution: Core implementation generated with assistance from Codex.
-# Controls: a/d move, s grabs, w throws, q quits. Lowercase keys.
-# P pauses/resumes. R retries after losing. A new row arrives every 5 seconds.
-# Extra features: easy #1 (timer), #4 (loss screen/retry), #6 (pause).
-# Vertical match-3 triggers connected-colour removal and upward chain reactions.
-# Reaching row 13 ends play after the current action resolves.
-# Game over shows GAME OVER, R RETRY, and Q QUIT in bitmap pixels.
-# Held bubbles appear in the panel to the right, one square per bubble.
-# Bitmap: width 256, height 256, unit width 8, unit height 8.
-# Bitmap base address: 0x10008000 ($gp). Logical screen: 32 x 32 units.
-# Board: 7 columns x 14 rows; each bubble occupies 2 x 2 units.
-# Interior starts at (9,1); border spans x=8..23, y=0..29.
-# Player is beneath the board at y=30..31.
+#
+######################## Bitmap Display Configuration ########################
+# - Unit width in pixels:       8
+# - Unit height in pixels:      8
+# - Display width in pixels:    256
+# - Display height in pixels:   256
+# - Base Address for Display:   0x10008000 ($gp)
+##############################################################################
+# Knowledge
+# - The board has 7 columns and 14 rows, stored as 98 four-byte words.
+# - Cell (row, column) is at board + 4 * (row * 7 + column).
+# - A vertical match of 3 triggers a four-direction flood fill.
+# - Gravity moves unsupported bubbles upward; matching repeats for chains.
+# - Rows arrive every five seconds of active play. P pauses; R retries; Q quits.
+##############################################################################
 
 .data
+##############################################################################
+# Immutable Data
+##############################################################################
 .align 2
+# The address of the bitmap display. Connect the bitmap to this address.
 ADDR_DSPL: .word 0x10008000
+# The address of the keyboard input device.
 ADDR_KBRD: .word 0xffff0000
-# Empty=0, red=1, blue=2, yellow=3, green=4.
+# Bubble colours: 0 is empty; 1-4 are red, blue, yellow, and green.
+# Each word stores the 32-bit RGB colour used to draw that bubble.
 palette: .word 0x00000000, 0x00ef5350, 0x0042a5f5, 0x00ffee58, 0x0066bb6a
+
+##############################################################################
+# Mutable Data
+##############################################################################
 # 98 cells, row-major; cell address = board + 4*(row*7 + column).
 # Each cell uses 4 bytes, so 7 * 14 * 4 = 392 bytes for the whole board.
 board: .space 392
-# Columns are numbered 0..6. Starting at 3 puts the player in the middle.
+# The board has 7 columns and 14 rows. Columns are numbered 0-6.
+# Starting at column 3 puts the player in the middle.
 player_col: .word 3
-# All held bubbles have one colour, so a colour and a count are enough.
+# The player holds bubbles of one colour at a time.
+# Store the held colour and how many bubbles are being carried.
 held_colour: .word 0
 held_count: .word 0
-# Timing uses the low 32 bits of system time; subtraction handles wraparound.
+# Time between new rows, measured in milliseconds.
 row_interval: .word 5000
+# Previous clock reading and time accumulated toward the next row.
+# Subtracting clock readings handles wraparound of the low 32 bits.
 last_tick: .word 0
 row_elapsed: .word 0
+# Game-state flags: 0 means active or unpaused; 1 means game over or paused.
 paused: .word 0
 game_over: .word 0
-# Marking first avoids changing the board while neighbours are still checked.
+# One word per board cell. Mark bubbles first, then remove them together.
 marks: .space 392
 
-# Small 3-by-5 font: each word holds one letter, from A through Z.
+##############################################################################
+# Bitmap Text Data
+##############################################################################
+# Small 3-by-5 font: each word stores one letter's bitmap pattern.
 font: .word 11245, 0, 0, 27502, 31143, 0, 31087, 0, 29847, 0, 0, 0, 24557, 0, 31599, 27556, 31609, 27565, 31183, 29842, 23407, 23402, 0, 0, 23186, 0
+# Letter sequences for pause and game-over messages; -1 ends each message.
 text_paused: .word 15, 0, 20, 18, 4, 3, -1
 text_game: .word 6, 0, 12, 4, -1
 text_over: .word 14, 21, 4, 17, -1
 text_retry: .word 17, 26, 17, 4, 19, 17, 24, -1
 text_quit: .word 16, 26, 16, 20, 8, 19, -1
 
+##############################################################################
+# Code
+##############################################################################
 .text
 .globl main
 main:
+    # Reset player state, clear memory, and build the starting scene.
     li $t0, 3
     sw $t0, player_col
     sw $zero, held_colour
@@ -122,6 +152,7 @@ random_bubbles:
     li $v0, 30
     syscall
     sw $a0, last_tick
+# Redraw the board, player, held bubbles, and any status text.
 redraw:
     li $a0, 0
     li $a1, 11
@@ -230,6 +261,7 @@ finish_frame:
     beqz $t0, game_loop
     b show_game_over
 
+# Poll the timer and keyboard, then dispatch the selected action.
 game_loop:
     li $v0, 32
     li $a0, 16
@@ -285,6 +317,7 @@ pause_game:
     jal draw_text
     b game_loop
 
+# Keep the player inside the seven board columns.
 move_left:
     # Stop at column 0 instead of allowing the player to leave the board.
     lw $t0, player_col
@@ -299,6 +332,7 @@ move_right:
     addiu $t0, $t0, 1
     sw $t0, player_col
     b action_done
+# Find the lowest bubble in the selected column and collect its colour chain.
 grab:
     # Scan upward from row 13 for this column's bottom-most bubble.
     lw $t0, player_col
@@ -337,6 +371,7 @@ grab_chain:
 finish_grab:
     sw $t5, held_count
     b action_done
+# Place the held stack in the selected column before checking matches.
 throw:
     lw $t5, held_count
     beqz $t5, action_done
@@ -376,6 +411,7 @@ throw_overflow:
     sw $t0, game_over
     b redraw
 
+# Check whether a row has reached the danger row, then redraw the scene.
 action_done:
     # Keyboard actions no longer advance rows; the wall clock does that.
 check_loss:
@@ -401,6 +437,7 @@ quit:
 # draw_rect(a0=x, a1=y, a2=width, a3=height, v1=RGB colour)
 # Coordinates are logical bitmap units. Caller must supply in-bounds values.
 # Clobbers t0..t4; preserves argument registers, v1, and saved registers.
+# Draw a filled rectangle using bitmap-unit coordinates and the colour in v1.
 draw_rect:
     lw $t0, ADDR_DSPL
     # A screen row has 32 units. Multiply y by 32, then add x.
@@ -425,6 +462,7 @@ rect_pixel:
 
 # Push the board down one row, then generate seven random cells at the top.
 # Does not resolve matches: automatic matches are checked on the next throw.
+# Shift the board down and create seven random bubbles in the top row.
 advance_row:
     addiu $sp, $sp, -8
     sw $ra, 0($sp)
@@ -459,6 +497,7 @@ new_row:
 # Resolve all vertical triggers, connected components, and subsequent chains.
 # marks is separate from board: discover the whole removal set before deleting.
 # Preserves all saved registers used here and ra; clobbers temporary registers.
+# Resolve the vertical trigger, connected flood fill, gravity, and chains.
 resolve_matches:
     addiu $sp, $sp, -24
     # Save the caller's return address and saved registers before using them.
@@ -599,6 +638,7 @@ resolve_return:
 
 # mark_neighbour(a0=valid cell index, a1=trigger colour).
 # v0=1 only when a new cell was marked. Clobbers t0..t3.
+# Mark an in-bounds same-colour neighbour that has not been marked yet.
 mark_neighbour:
     li $v0, 0
     sll $t0, $a0, 2
@@ -617,6 +657,7 @@ mark_return:
 
 # update_timer returns v0=1 if a row was added, otherwise 0.
 # It is called once per idle/input loop, rather than once per keystroke.
+# Add a row when five seconds of unpaused play have elapsed.
 update_timer:
     li $v0, 0
     lw $t0, paused
@@ -650,6 +691,7 @@ update_timer:
 timer_return:
     jr $ra
 
+# Draw the loss screen and wait for retry or quit input.
 show_game_over:
     # The loss screen replaces the board, but only R starts a fresh round.
     li $a0, 0
@@ -683,6 +725,7 @@ show_game_over:
 # Letter arrays end in -1; 26 means a blank space.
 # Text uses bitmap pixels, so it appears in the game rather than the console.
 # s0=letter pointer, s1=x, s2=y, s3=glyph, s4=bit mask, s5=pixel index.
+# Draw a word from the small bitmap font at the requested position.
 draw_text:
     addiu $sp, $sp, -32
     # Save the caller's return address and saved registers before using them.
