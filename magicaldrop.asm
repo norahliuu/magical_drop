@@ -292,6 +292,7 @@ loss_input:
     b game_loop
 
 toggle_pause:
+    # The pause flag decides whether P starts or ends the paused state.
     lw $t0, paused
     beqz $t0, pause_game
     sw $zero, paused
@@ -301,6 +302,7 @@ toggle_pause:
     sw $a0, last_tick
     b redraw
 pause_game:
+    # Set the flag before drawing so update_timer will ignore paused time.
     li $t0, 1
     sw $t0, paused
     # This only changes the screen. The board and held bubbles stay in memory.
@@ -507,6 +509,7 @@ resolve_matches:
     sw $s2, 12($sp)
     sw $s3, 16($sp)
 resolve_round:
+    # Old marks must be cleared before scanning the current board state.
     la $t0, marks
     li $t1, 98
 clear_marks:
@@ -517,6 +520,7 @@ clear_marks:
     li $s0, 0
     li $s1, 0
 seed_scan:
+    # A match starts only when this cell and the next two cells below match.
     # Only rows 0..11 can start a vertical triple inside a 14-row board.
     # The two cells below are 28 and 56 bytes away.
     sll $t0, $s0, 2
@@ -534,6 +538,7 @@ seed_scan:
     sw $t2, 0($t1)
     sw $t2, 28($t1)
     sw $t2, 56($t1)
+    # Remember that a trigger was found so the resolver can expand its group.
     li $s1, 1
 seed_next:
     addiu $s0, $s0, 1
@@ -542,9 +547,11 @@ seed_next:
 
     # Flood fill by repeated propagation; 98 cells bound the work.
 expand_pass:
+    # Repeat passes because newly marked cells can connect to more neighbours.
     li $s0, 0
     li $s2, 0
 expand_cell:
+    # Unmarked cells cannot spread the flood fill, so skip directly to the next.
     sll $t0, $s0, 2
     la $t1, marks
     addu $t1, $t1, $t0
@@ -564,6 +571,7 @@ expand_down:
     jal mark_neighbour
     or $s2, $s2, $v0
 expand_left:
+    # Divide the linear cell index by 7 to check whether it is at a side edge.
     # Checking the column prevents the last cell of one row wrapping to the next.
     li $t0, 7
     divu $s0, $t0
@@ -573,6 +581,7 @@ expand_left:
     jal mark_neighbour
     or $s2, $s2, $v0
 expand_right:
+    # A remainder of 6 means the cell is already in the rightmost column.
     li $t0, 7
     divu $s0, $t0
     mfhi $t1
@@ -587,6 +596,7 @@ expand_next:
 
     li $t0, 0
 delete_marked:
+    # Apply the completed mark set only after the flood fill has stopped growing.
     la $t1, marks
     addu $t1, $t1, $t0
     lw $t2, 0($t1)
@@ -601,9 +611,11 @@ delete_next:
     # Compact each column toward row 0, preserving bubble order.
     li $s0, 0
 gravity_column:
+    # Process one column at a time so bubbles never move sideways.
     li $s1, 0
     li $s2, 0
 gravity_read:
+    # Read from the top downward; the write row never gets ahead of the read row.
     # s1 scans each row; s2 is where the next nonempty bubble should be written.
     # Moving upward in this order keeps the remaining bubbles in the same order.
     mul $t0, $s1, 7
@@ -613,6 +625,7 @@ gravity_read:
     addu $t0, $t0, $t1
     lw $t2, 0($t0)
     beqz $t2, gravity_next
+    # Clear the old cell before compacting this bubble into the next open row.
     sw $zero, 0($t0)
     mul $t3, $s2, 7
     addu $t3, $t3, $s0
@@ -640,12 +653,14 @@ resolve_return:
 # v0=1 only when a new cell was marked. Clobbers t0..t3.
 # Mark an in-bounds same-colour neighbour that has not been marked yet.
 mark_neighbour:
+    # Assume no new cell was found; change v0 only when this call adds a mark.
     li $v0, 0
     sll $t0, $a0, 2
     la $t1, board
     addu $t1, $t1, $t0
     lw $t2, 0($t1)
     bne $t2, $a1, mark_return
+    # Matching colour is not enough if an earlier pass already marked the cell.
     la $t1, marks
     addu $t1, $t1, $t0
     lw $t2, 0($t1)
@@ -659,6 +674,7 @@ mark_return:
 # It is called once per idle/input loop, rather than once per keystroke.
 # Add a row when five seconds of unpaused play have elapsed.
 update_timer:
+    # Return 0 unless this call adds a row; the caller uses 1 to check for a loss.
     li $v0, 0
     lw $t0, paused
     bnez $t0, timer_return
@@ -666,12 +682,14 @@ update_timer:
     bnez $t0, timer_return
     li $v0, 30
     syscall
+    # Keep the current clock value for the next elapsed-time calculation.
     lw $t0, last_tick
     # syscall 30 puts the current time in a0 (low word) and a1 (high word).
     # Subtract the previous reading to find how many milliseconds passed.
     subu $t1, $a0, $t0
     sw $a0, last_tick
     lw $t2, row_elapsed
+    # Accumulate this frame's time since the most recent clock reading.
     addu $t2, $t2, $t1
     sw $t2, row_elapsed
     lw $t3, row_interval
@@ -679,6 +697,7 @@ update_timer:
     bltu $t2, $t3, timer_return
     # Add at most one row per frame, even after a long simulator stall.
     # Keeping the small remainder avoids accumulating frame timing errors.
+    # The quotient is the number of intervals; the remainder is time toward the next row.
     divu $t2, $t3
     mfhi $t2
     sw $t2, row_elapsed
@@ -693,6 +712,7 @@ timer_return:
 
 # Draw the loss screen and wait for retry or quit input.
 show_game_over:
+    # Paint a fresh background before drawing the message and available choices.
     # The loss screen replaces the board, but only R starts a fresh round.
     li $a0, 0
     li $a1, 0
@@ -727,6 +747,7 @@ show_game_over:
 # s0=letter pointer, s1=x, s2=y, s3=glyph, s4=bit mask, s5=pixel index.
 # Draw a word from the small bitmap font at the requested position.
 draw_text:
+    # Save registers because drawing each set pixel calls draw_rect.
     addiu $sp, $sp, -32
     # Save the caller's return address and saved registers before using them.
     sw $ra, 0($sp)
@@ -740,6 +761,7 @@ draw_text:
     move $s1, $a0
     move $s2, $a1
 text_letter:
+    # Each entry is a letter number; -1 marks the end of the message.
     lw $t0, 0($s0)
     bltz $t0, text_return
     beq $t0, 26, text_next
@@ -750,6 +772,7 @@ text_letter:
     li $s4, 16384
     li $s5, 0
 text_pixel:
+    # Test one font bit. A set bit draws one pixel; a clear bit stays blank.
     and $t0, $s3, $s4
     beqz $t0, text_skip
     li $t0, 3
